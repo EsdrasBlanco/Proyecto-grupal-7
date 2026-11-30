@@ -4,6 +4,7 @@ import { DocenteService } from './docente.service.js';
 
 @Module({
   controllers: [DocenteController],
-  providers: [DocenteService]
+  providers: [DocenteService],
+  exports: [DocenteService],
 })
 export class DocenteModule {}
