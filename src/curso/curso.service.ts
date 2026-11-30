@@ -2,10 +2,11 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreateCursoDto } from './dto/create-curso.dto.js';
 import { UpdateCursoDto } from './dto/update-curso.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AulaService } from '../aula/aula.service.js';
 
 @Injectable()
 export class CursoService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly aulaService: AulaService) {}
 
   async create(data: CreateCursoDto) {
     const docente = await this.prisma.docente.findUnique({
@@ -15,13 +16,16 @@ export class CursoService {
       throw new NotFoundException('el docente no existe');
     }
 
-    const aula = await this.prisma.aula.findUnique({
+    /*const aula = await this.prisma.aula.findUnique({
       where: { id: data.aulaId },
     });
     if (!aula) {
       throw new NotFoundException('el aula no existe');
+    }*/
+    const aula = await this.aulaService.findOne(data.aulaId);
+    if (!aula) {
+      throw new NotFoundException('el aula no existe');
     }
-
     return this.prisma.curso.create({ data });
   }
 

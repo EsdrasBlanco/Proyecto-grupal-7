@@ -4,6 +4,7 @@ import { AulaService } from './aula.service.js';
 
 @Module({
   controllers: [AulaController],
-  providers: [AulaService]
+  providers: [AulaService],
+  exports: [AulaService]
 })
 export class AulaModule {}
