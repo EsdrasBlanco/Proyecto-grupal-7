@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -37,12 +38,24 @@ export class DocenteService {
   }
 
   async create(data: CreateDocenteDto) {
-    await this.validarUsuario(data.userId);
-    return this.prisma.docente.create({
-      data,
-      include: { user: { select: userSelect } },
+    const { role, ...docenteData } = data;
+    await this.validarUsuario(docenteData.userId);
+
+    return this.prisma.$transaction(async (tx) => {
+      if (role) {
+        await tx.user.update({
+          where: { id: docenteData.userId },
+          data: { rol: role },
+        });
+      }
+
+      return tx.docente.create({
+        data: docenteData,
+        include: { user: { select: userSelect } },
+      });
     });
   }
+
   findAll() {
     return this.prisma.docente.findMany({
       orderBy: { id: 'asc' },
@@ -61,20 +74,68 @@ export class DocenteService {
     return docente;
   }
 
-  async update(id: number, data: UpdateDocenteDto) {
-    await this.findOne(id);
-    if (data.userId !== undefined) {
-      await this.validarUsuario(data.userId, id);
-    }
-    return this.prisma.docente.update({
-      where: { id },
-      data,
+  async findByEmail(ecorreo: string) {
+    return this.prisma.docente.findFirst({
+      where: { user: { ecorreo } },
       include: { user: { select: userSelect } },
+    });
+  }
+
+  async update(id: number, data: UpdateDocenteDto) {
+    const docente = await this.findOne(id);
+    const { role, ...docenteData } = data;
+    const targetUserId = docenteData.userId ?? docente.userId;
+
+    if (docenteData.userId !== undefined) {
+      await this.validarUsuario(docenteData.userId, id);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      if (role) {
+        await tx.user.update({
+          where: { id: targetUserId },
+          data: { rol: role },
+        });
+      }
+
+      return tx.docente.update({
+        where: { id },
+        data: docenteData,
+        include: { user: { select: userSelect } },
+      });
+    });
+  }
+
+  async asignarMateria(docenteId: number, materiaId: number) {
+    await this.findOne(docenteId);
+
+    const curso = await this.prisma.curso.findUnique({
+      where: { id: materiaId },
+    });
+    if (!curso) {
+      throw new NotFoundException(`El curso/materia #${materiaId} no existe`);
+    }
+
+    return this.prisma.curso.update({
+      where: { id: materiaId },
+      data: { docenteId },
+      include: {
+        docente: { include: { user: { select: userSelect } } },
+        aula: true,
+      },
     });
   }
 
   async remove(id: number) {
     await this.findOne(id);
+    return this.prisma.docente.delete({ where: { id } });
+  }
+
+  async deleteGozu(id: number) {
+    const docente = await this.findOne(id);
+    if (docente.user.rol === 'DIRECTOR') {
+      throw new ForbiddenException('No se puede eliminar un director');
+    }
     return this.prisma.docente.delete({ where: { id } });
   }
 }
