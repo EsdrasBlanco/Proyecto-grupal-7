@@ -1,12 +1,19 @@
 // src/matricula/matricula.service.ts
 
+// src/matricula/matricula.service.ts
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { EstudianteService } from '../estudiante/estudiante.service.js';
+import { CursoService } from '../curso/curso.service.js';
 import { EstadoMatricula, Prisma } from '../../generated/prisma/client.js';
 
 @Injectable()
 export class MatriculaService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly estudianteService: EstudianteService,
+    private readonly cursoService: CursoService,
+  ) {}
 
 async findAll(params: {
   page?: number;
@@ -116,29 +123,44 @@ async findAll(params: {
     return matricula;
   }
 
+  
   async create(data: { estudianteId: number; cursoId: number }) {
-    // 1. Validar que el curso exista y verificar la capacidad de su aula
-    const curso = await this.prisma.curso.findUnique({
-      where: { id: data.cursoId },
-      include: { aula: true, _count: { select: { matriculas: true } } },
+    // 1. Validar que el estudiante exista mediante EstudianteService (lanza NotFoundException si no existe)
+    await this.estudianteService.findOne(data.estudianteId);
+
+    // 2. Validar que el curso exista mediante CursoService (ya incluye aula: true)
+    const curso = await this.cursoService.findOne(data.cursoId);
+    if (!curso) {
+      throw new NotFoundException(`El curso con ID ${data.cursoId} no existe`);
+    }
+
+    // 3. Verificar no se supere la capacidad del aula con alumnos activos
+    const inscritosActivos = await this.prisma.matricula.count({
+      where: {
+        cursoId: data.cursoId,
+        estado: { not: 'RETIRADO' },
+      },
     });
 
-    if (!curso) throw new NotFoundException('El curso especificado no existe');
-
-    if (curso._count.matriculas >= curso.aula.capacidad) {
+    if (inscritosActivos >= curso.aula.capacidad) {
       throw new BadRequestException(
         `El aula ${curso.aula.nombreAula} alcanzó su capacidad máxima (${curso.aula.capacidad} alumnos)`,
       );
     }
 
-    // 2. Crear matrícula
+    // 4. Crear matrícula (si ya está matriculado, PrismaExceptionFilter captura P2002 y devuelve 409)
     return this.prisma.matricula.create({
       data: {
         estudianteId: data.estudianteId,
         cursoId: data.cursoId,
       },
+      include: {
+        estudiante: { include: { user: { select: { nombres: true, apellidos: true } } } },
+        curso: { include: { aula: true } },
+      },
     });
   }
+
 
   async update(id: number, data: { calificacionFinal?: number; estado?: EstadoMatricula }) {
     await this.findOne(id); // Verifica que exista

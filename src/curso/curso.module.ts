@@ -4,6 +4,7 @@ import { CursoService } from './curso.service.js';
 
 @Module({
   controllers: [CursoController],
-  providers: [CursoService]
+  providers: [CursoService],
+  exports: [CursoService],
 })
 export class CursoModule {}
