@@ -10,8 +10,6 @@ import { TransformInterceptor } from './common/transform.interceptor.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  app.useGlobalInterceptors(new LoggingInterceptor());
-
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -21,8 +19,13 @@ async function bootstrap() {
   );
 
   app.useGlobalFilters(new PrismaExceptionFilter());
-  app.useGlobalInterceptors(new LoggingInterceptor());
-  app.useGlobalInterceptors(new TransformInterceptor());
+
+  app.useGlobalInterceptors(
+    new LoggingInterceptor(),
+    new TransformInterceptor(),
+  );
+
   await app.listen(process.env.PORT ?? 3000);
 }
+
 await bootstrap();
