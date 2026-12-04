@@ -8,10 +8,12 @@ import {
   Param,
   Delete,
 } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import { AulaService } from './aula.service.js';
 import { CreateAulaDto } from './dto/create-aula.dto.js';
 import { UpdateAulaDto } from './dto/update-aula.dto.js';
 
+@ApiTags('Aulas')
 @Controller('aula')
 export class AulaController {
   constructor(private readonly aulaService: AulaService) {}

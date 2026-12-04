@@ -10,6 +10,16 @@ import { TransformInterceptor } from './common/transform.interceptor.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('API Academia')
+    .setDescription('Documentación de la API de gestión académica')
+    .setVersion('1.0')
+    .addBearerAuth()
+    .build();
+
+  const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api-docs', app, swaggerDocument);
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
