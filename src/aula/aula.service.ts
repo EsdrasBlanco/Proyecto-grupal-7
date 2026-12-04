@@ -45,6 +45,22 @@ export class AulaService {
 
   async update(id: number, data: UpdateAulaDto) {
     await this.findOne(id);
+
+    // Regla de negocio: la capacidad no puede bajar de las matrículas activas.
+    if (data.capacidad !== undefined) {
+      const inscritos = await this.prisma.matricula.count({
+        where: {
+          curso: { aulaId: id },
+          estado: { not: 'RETIRADO' },
+        },
+      });
+      if (data.capacidad < inscritos) {
+        throw new BadRequestException(
+          `No se puede reducir la capacidad a ${data.capacidad}: el aula tiene ${inscritos} matrículas activas`,
+        );
+      }
+    }
+
     return this.prisma.aula.update({
       where: { id },
       data,
@@ -53,6 +69,15 @@ export class AulaService {
 
   async remove(id: number) {
     await this.findOne(id);
+
+    // Regla de negocio: no se elimina un aula que aún tiene cursos asignados.
+    const cursos = await this.prisma.curso.count({ where: { aulaId: id } });
+    if (cursos > 0) {
+      throw new BadRequestException(
+        `No se puede eliminar el aula: tiene ${cursos} curso(s) asignado(s)`,
+      );
+    }
+
     return this.prisma.aula.delete({
       where: { id },
     });
