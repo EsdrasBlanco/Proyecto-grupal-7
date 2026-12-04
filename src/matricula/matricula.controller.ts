@@ -1,5 +1,4 @@
 // src/matricula/matricula.controller.ts
-
 import {
   Body,
   Controller,
@@ -9,8 +8,11 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
+  Req,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { MatriculaService } from './matricula.service.js';
@@ -20,11 +22,13 @@ import { EstadoMatricula } from '../../generated/prisma/client.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { Roles } from '../auth/decorators/roles.decorator.js';
+import { AuditoriaMatriculaInterceptor } from './interceptors/auditoria-matricula.interceptor.js';
 
 @ApiTags('Matrículas')
 @ApiBearerAuth()
-@Controller('matricula')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@UseInterceptors(AuditoriaMatriculaInterceptor)
+@Controller('matricula')
 export class MatriculaController {
   constructor(private readonly matriculaService: MatriculaService) {}
 
@@ -73,10 +77,26 @@ export class MatriculaController {
 
   @Patch(':id')
   @Roles('DOCENTE', 'DIRECTOR')
+  @ApiOperation({ summary: 'Actualizar parcialmente calificación o estado de una matrícula' })
+  @ApiParam({ name: 'id', example: 1, description: 'ID de la matrícula' })
+  patchUpdate(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: UpdateMatriculaDto,
+    @Req() req: any,
+  ) {
+    return this.matriculaService.update(id, body, req.user);
+  }
+
+  @Put(':id')
+  @Roles('DOCENTE', 'DIRECTOR')
   @ApiOperation({ summary: 'Actualizar calificación o estado de una matrícula' })
-  @ApiParam({ name: 'id', example: 1 })
-  update(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateMatriculaDto) {
-    return this.matriculaService.update(id, body);
+  @ApiParam({ name: 'id', example: 1, description: 'ID de la matrícula' })
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: UpdateMatriculaDto,
+    @Req() req: any,
+  ) {
+    return this.matriculaService.update(id, body, req.user);
   }
 
   @Delete(':id')

@@ -1,7 +1,7 @@
 // src/matricula/matricula.service.ts
 
 // src/matricula/matricula.service.ts
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { EstudianteService } from '../estudiante/estudiante.service.js';
 import { CursoService } from '../curso/curso.service.js';
@@ -162,28 +162,53 @@ async findAll(params: {
   }
 
 
-  async update(id: number, data: { calificacionFinal?: number; estado?: EstadoMatricula }) {
-    await this.findOne(id); // Verifica que exista
+  async update(
+    id: number, 
+       data: { calificacionFinal?: number; estado?: EstadoMatricula },
+       usuarioActual?: { userId: number; rol: string },
+  ) {
+    // 1. Buscar la matrícula incluyendo el curso y el docente asignado
+    const matricula = await this.prisma.matricula.findUnique({
+      where: { id },
+      include: {
+        curso: {
+          include: { docente: true },
+        },
+      },
+    });
 
-    // Si envían nota pero no estado, calculamos APROBADO (>= 11) o REPROBADO (< 11)
-    let estadoCalculado = data.estado;
+    if (!matricula) {
+      throw new NotFoundException(`Matrícula con ID ${id} no encontrada`);
+    }
+
+    // 2. Si es DOCENTE, verificar que sea el docente titular de ese curso
+    if (usuarioActual?.rol === 'DOCENTE') {
+      if (matricula.curso.docente.userId !== usuarioActual.userId) {
+        throw new ForbiddenException(
+          'No tienes permiso para calificar estudiantes de un curso asignado a otro docente',
+        );
+      }
+    }
+
+    // 3. Regla automática de aprobación/reprobación si se envía calificación
+    let estadoFinal = data.estado;
     if (data.calificacionFinal !== undefined && !data.estado) {
-      estadoCalculado = data.calificacionFinal >= 11 ? 'APROBADO' : 'REPROBADO';
+      estadoFinal = data.calificacionFinal >= 11 ? 'APROBADO' : 'REPROBADO';
     }
 
     return this.prisma.matricula.update({
       where: { id },
       data: {
         calificacionFinal: data.calificacionFinal,
-        estado: estadoCalculado,
+        estado: estadoFinal,
+      },
+      include: {
+        estudiante: { include: { user: { select: { nombres: true, apellidos: true } } } },
+        curso: true,
       },
     });
   }
-
-  async remove(id: number) {
-    await this.findOne(id);
-    return this.prisma.matricula.delete({ where: { id } });
-  }
+  
 
 
   // ENDPOINT EXTRA: Dashboard de ocupación de aulas
@@ -206,7 +231,8 @@ async getReporteAulas() {
     orderBy: { id: 'asc' },
   });
 
-  const resumenAulas = aulas.map((aula) => {
+
+    const resumenAulas = aulas.map((aula) => {
     const totalInscritos = aula.cursos.reduce(
       (acumulado, curso) => acumulado + curso._count.matriculas,
       0,
@@ -250,4 +276,16 @@ async getReporteAulas() {
     aulas: resumenAulas,
   };
  }
+
+ async remove(id: number) {
+    const matricula = await this.prisma.matricula.findUnique({ where: { id } });
+    if (!matricula) {
+      throw new NotFoundException(`Matrícula con ID ${id} no encontrada`);
+    }
+
+    return this.prisma.matricula.delete({
+      where: { id },
+    });
+  }
+  
 }
