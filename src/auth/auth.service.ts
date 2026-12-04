@@ -1,4 +1,3 @@
-
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { compare } from 'bcryptjs';
@@ -45,6 +44,8 @@ export class AuthService {
         apellidos: user.apellidos,
         ecorreo: user.ecorreo,
         rol: user.rol,
+        estudianteId: user.estudiante?.id ?? null,
+        docenteId: user.docente?.id ?? null,
       },
     };
   }

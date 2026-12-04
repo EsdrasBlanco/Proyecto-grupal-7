@@ -1,12 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsDate,
   IsEmail,
+  IsEnum,
   IsOptional,
   IsString,
   MinLength,
   MaxLength,
 } from 'class-validator';
+import { Role } from '../../../generated/prisma/enums.js';
 
 export class CreateUserDto {
   @ApiProperty({ example: 'Ana' })
@@ -31,12 +34,12 @@ export class CreateUserDto {
 
   @ApiProperty({
     example: 'ClaveSegura123',
-    minLength: 8,
+    minLength: 6,
     maxLength: 72,
     format: 'password',
   })
   @IsString()
-  @MinLength(8)
+  @MinLength(6)
   @MaxLength(72)
   password: string;
 
@@ -46,4 +49,44 @@ export class CreateUserDto {
   @Transform(({ value }) => value?.trim())
   @MaxLength(20)
   telefono?: string;
+
+  @ApiPropertyOptional({
+    enum: Role,
+    default: Role.ESTUDIANTE,
+    description: 'Rol a asignar (crea automáticamente su perfil Estudiante o Docente)',
+  })
+  @IsOptional()
+  @IsEnum(Role)
+  rol?: Role;
+
+  @ApiPropertyOptional({
+    example: '12345678',
+    description: 'Documento de identidad (para rol ESTUDIANTE; si se omite se genera uno automáticamente)',
+  })
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => value?.trim())
+  @MinLength(1)
+  @MaxLength(20)
+  documentoIdentidad?: string;
+
+  @ApiPropertyOptional({
+    example: '2005-03-10',
+    description: 'Fecha de nacimiento opcional (para rol ESTUDIANTE)',
+  })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  fechaNacimiento?: Date;
+
+  @ApiPropertyOptional({
+    example: 'Matemáticas',
+    description: 'Especialidad (para rol DOCENTE; si se omite usa "General")',
+  })
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => value?.trim())
+  @MinLength(1)
+  @MaxLength(100)
+  especialidad?: string;
 }
