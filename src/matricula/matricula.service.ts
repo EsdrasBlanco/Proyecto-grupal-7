@@ -15,13 +15,16 @@ export class MatriculaService {
     private readonly cursoService: CursoService,
   ) {}
 
-async findAll(params: {
-  page?: number;
-  limit?: number;
-  estado?: string;
-  cursoId?: number;
-  buscar?: string;
-}) {
+async findAll(
+  params: {
+    page?: number;
+    limit?: number;
+    estado?: string;
+    cursoId?: number;
+    buscar?: string;
+  },
+  usuarioActual?: { id?: number; userId?: number; rol: string },
+) {
   const page = params.page && params.page > 0 ? params.page : 1;
   const limit = params.limit && params.limit > 0 ? params.limit : 3;
   const skip = (page - 1) * limit;
@@ -32,11 +35,19 @@ async findAll(params: {
     );
   }
 
+  const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+
   const where: Prisma.MatriculaWhereInput = {
+    ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
+      estudiante: { userId: currentUserId },
+    }),
     ...(params.estado && { estado: params.estado as EstadoMatricula }),
     ...(params.cursoId && { cursoId: params.cursoId }),
     ...(params.buscar && {
       estudiante: {
+        ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
+          userId: currentUserId,
+        }),
         OR: [
           { documentoIdentidad: { contains: params.buscar, mode: 'insensitive' } },
           { user: { nombres: { contains: params.buscar, mode: 'insensitive' } } },
@@ -124,9 +135,38 @@ async findAll(params: {
   }
 
   
-  async create(data: { estudianteId: number; cursoId: number }) {
-    // 1. Validar que el estudiante exista mediante EstudianteService (lanza NotFoundException si no existe)
-    await this.estudianteService.findOne(data.estudianteId);
+  async create(
+    data: { estudianteId?: number; cursoId: number },
+    usuarioActual?: { id?: number; userId?: number; rol: string },
+  ) {
+    let targetEstudianteId = data.estudianteId;
+    const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+
+    if (usuarioActual?.rol === 'ESTUDIANTE') {
+      if (!currentUserId) {
+        throw new ForbiddenException('Usuario no identificado');
+      }
+      let estudiantePropio = await this.prisma.estudiante.findUnique({
+        where: { userId: currentUserId },
+      });
+      if (!estudiantePropio) {
+        estudiantePropio = await this.prisma.estudiante.create({
+          data: {
+            userId: currentUserId,
+            documentoIdentidad: `EST-${currentUserId}-${Date.now().toString().slice(-6)}`,
+          },
+        });
+      }
+      if (targetEstudianteId !== undefined && targetEstudianteId !== estudiantePropio.id) {
+        throw new ForbiddenException('Solo puedes matricularte a ti mismo');
+      }
+      targetEstudianteId = estudiantePropio.id;
+    } else {
+      if (!targetEstudianteId) {
+        throw new BadRequestException('Debes indicar el estudianteId');
+      }
+      await this.estudianteService.findOne(targetEstudianteId);
+    }
 
     // 2. Validar que el curso exista mediante CursoService (ya incluye aula: true)
     const curso = await this.cursoService.findOne(data.cursoId);
@@ -148,10 +188,10 @@ async findAll(params: {
       );
     }
 
-    // 4. Crear matrícula (si ya está matriculado, PrismaExceptionFilter captura P2002 y devuelve 409)
+    // 4. Crear matrícula directamente como INSCRITO sin requerir aprobación
     return this.prisma.matricula.create({
       data: {
-        estudianteId: data.estudianteId,
+        estudianteId: targetEstudianteId,
         cursoId: data.cursoId,
       },
       include: {
@@ -161,11 +201,10 @@ async findAll(params: {
     });
   }
 
-
   async update(
-    id: number, 
-       data: { calificacionFinal?: number; estado?: EstadoMatricula },
-       usuarioActual?: { userId: number; rol: string },
+    id: number,
+    data: { calificacionFinal?: number; estado?: EstadoMatricula },
+    usuarioActual?: { id?: number; userId?: number; rol: string },
   ) {
     // 1. Buscar la matrícula incluyendo el curso y el docente asignado
     const matricula = await this.prisma.matricula.findUnique({
@@ -183,7 +222,8 @@ async findAll(params: {
 
     // 2. Si es DOCENTE, verificar que sea el docente titular de ese curso
     if (usuarioActual?.rol === 'DOCENTE') {
-      if (matricula.curso.docente.userId !== usuarioActual.userId) {
+      const currentUserId = usuarioActual.id ?? usuarioActual.userId;
+      if (matricula.curso.docente.userId !== currentUserId) {
         throw new ForbiddenException(
           'No tienes permiso para calificar estudiantes de un curso asignado a otro docente',
         );

@@ -40,22 +40,27 @@ export class MatriculaController {
   @ApiQuery({ name: 'cursoId', required: false, example: 1 })
   @ApiQuery({ name: 'buscar', required: false })
   findAll(
+    @Req() req: any,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('estado') estado?: string,
     @Query('cursoId') cursoId?: string,
     @Query('buscar') buscar?: string,
   ) {
-    return this.matriculaService.findAll({
-      page: page ? Number(page) : 1,
-      limit: limit ? Number(limit) : 3,
-      estado: estado?.toUpperCase(),
-      cursoId: cursoId ? Number(cursoId) : undefined,
-      buscar: buscar?.trim(),
-    });
+    return this.matriculaService.findAll(
+      {
+        page: page ? Number(page) : 1,
+        limit: limit ? Number(limit) : 3,
+        estado: estado?.toUpperCase(),
+        cursoId: cursoId ? Number(cursoId) : undefined,
+        buscar: buscar?.trim(),
+      },
+      req.user,
+    );
   }
 
   @Get('reporte-aulas')
+  @Roles('DIRECTOR', 'DOCENTE')
   @ApiOperation({ summary: 'Obtener reporte de ocupación de aulas por curso' })
   getReporteAulas() {
     return this.matriculaService.getReporteAulas();
@@ -70,9 +75,9 @@ export class MatriculaController {
 
   @Post()
   @Roles('ESTUDIANTE', 'DIRECTOR')
-  @ApiOperation({ summary: 'Registrar una nueva matrícula' })
-  create(@Body() body: CreateMatriculaDto) {
-    return this.matriculaService.create(body);
+  @ApiOperation({ summary: 'Registrar una nueva matrícula (sin requerir aprobación del director)' })
+  create(@Body() body: CreateMatriculaDto, @Req() req: any) {
+    return this.matriculaService.create(body, req.user);
   }
 
   @Patch(':id')
