@@ -1,13 +1,13 @@
 import {
-  Body,
   Controller,
-  Delete,
   Get,
-  Param,
-  ParseIntPipe,
-  Patch,
   Post,
+  Body,
+  Patch,
   Put,
+  Param,
+  Delete,
+  ParseIntPipe,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -37,9 +37,8 @@ export class CursoController {
   @Post()
   @Roles('DIRECTOR')
   @ApiOperation({
-    summary: 'Crear un curso',
-    description:
-      'Solo un DIRECTOR puede crear cursos. El docente asignado debe existir y tener rol DOCENTE, y el aula debe existir. Un ESTUDIANTE recibe 403 Forbidden.',
+    summary: 'Crear un curso (solo DIRECTOR)',
+    description: 'Asigna duración, horario, aula y docente responsable.',
   })
   create(@Body() createCursoDto: CreateCursoDto) {
     return this.cursoService.create(createCursoDto);
@@ -47,9 +46,8 @@ export class CursoController {
 
   @Get()
   @ApiOperation({
-    summary: 'Listar cursos',
-    description:
-      'Disponible para cualquier usuario autenticado. Incluye el docente y el aula de cada curso.',
+    summary: 'Listar todos los cursos',
+    description: 'Disponible para cualquier usuario autenticado (ESTUDIANTE, DOCENTE, DIRECTOR).',
   })
   findAll() {
     return this.cursoService.findAll();
@@ -67,11 +65,7 @@ export class CursoController {
 
   @Patch(':id')
   @Roles('DIRECTOR')
-  @ApiOperation({
-    summary: 'Actualizar parcialmente un curso',
-    description:
-      'Solo un DIRECTOR. El aula destino debe tener capacidad suficiente para las matrículas activas del curso.',
-  })
+  @ApiOperation({ summary: 'Actualizar parcialmente un curso (solo DIRECTOR)' })
   @ApiParam({ name: 'id', example: 1, description: 'ID del curso' })
   update(
     @Param('id', ParseIntPipe) id: number,
@@ -82,11 +76,7 @@ export class CursoController {
 
   @Put(':id')
   @Roles('DIRECTOR')
-  @ApiOperation({
-    summary: 'Actualizar un curso',
-    description:
-      'Solo un DIRECTOR. El aula destino debe tener capacidad suficiente para las matrículas activas del curso.',
-  })
+  @ApiOperation({ summary: 'Actualizar un curso (solo DIRECTOR)' })
   @ApiParam({ name: 'id', example: 1, description: 'ID del curso' })
   put(
     @Param('id', ParseIntPipe) id: number,
@@ -98,9 +88,8 @@ export class CursoController {
   @Delete(':id')
   @Roles('DIRECTOR')
   @ApiOperation({
-    summary: 'Eliminar un curso',
-    description:
-      'Solo un DIRECTOR. No se puede eliminar un curso que tiene matrículas activas.',
+    summary: 'Eliminar un curso (solo DIRECTOR)',
+    description: 'No se puede eliminar si tiene matrículas activas.',
   })
   @ApiParam({ name: 'id', example: 1, description: 'ID del curso' })
   remove(@Param('id', ParseIntPipe) id: number) {
