@@ -15,110 +15,137 @@ export class MatriculaService {
     private readonly cursoService: CursoService,
   ) {}
 
-async findAll(
-  params: {
-    page?: number;
-    limit?: number;
-    estado?: string;
-    cursoId?: number;
-    buscar?: string;
-  },
-  usuarioActual?: { id?: number; userId?: number; rol: string },
-) {
-  const page = params.page && params.page > 0 ? params.page : 1;
-  const limit = params.limit && params.limit > 0 ? params.limit : 3;
-  const skip = (page - 1) * limit;
+  
+  async findAll(
+    params: {
+      page?: number;
+      limit?: number;
+      estado?: string;
+      cursoId?: number;
+      aulaId?: number;
+      buscar?: string;
+    },
+    usuarioActual?: { id?: number; userId?: number; rol: string },
+  ) {
+    const page = params.page && params.page > 0 ? params.page : 1;
+    const limit = params.limit && params.limit > 0 ? params.limit : 3;
+    const skip = (page - 1) * limit;
 
-  if (params.estado && !Object.values(EstadoMatricula).includes(params.estado as EstadoMatricula)) {
-    throw new BadRequestException(
-      `Estado inválido. Valores permitidos: ${Object.values(EstadoMatricula).join(', ')}`,
-    );
-  }
+    if (params.estado && !Object.values(EstadoMatricula).includes(params.estado as EstadoMatricula)) {
+      throw new BadRequestException(
+        `Estado inválido. Valores permitidos: ${Object.values(EstadoMatricula).join(', ')}`,
+      );
+    }
 
-  const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+    const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+    const esEstudiante = usuarioActual?.rol === 'ESTUDIANTE';
+    const consultaAulaComoEstudiante = esEstudiante && Boolean(params.aulaId);
 
-  const where: Prisma.MatriculaWhereInput = {
-    ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
-      estudiante: { userId: currentUserId },
-    }),
-    ...(params.estado && { estado: params.estado as EstadoMatricula }),
-    ...(params.cursoId && { cursoId: params.cursoId }),
-    ...(params.buscar && {
-      estudiante: {
-        ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
-          userId: currentUserId,
+    const where: Prisma.MatriculaWhereInput = {
+      // Si es estudiante y NO consulta por aulaId, solo ve sus propias matrículas
+      ...(esEstudiante &&
+        !params.aulaId &&
+        currentUserId && {
+          estudiante: { userId: currentUserId },
         }),
-        OR: [
-          { documentoIdentidad: { contains: params.buscar, mode: 'insensitive' } },
-          { user: { nombres: { contains: params.buscar, mode: 'insensitive' } } },
-          { user: { apellidos: { contains: params.buscar, mode: 'insensitive' } } },
-        ],
-      },
-    }),
-  };
-
-  const [totalRegistros, registros, cursoFiltrado] = await Promise.all([
-    this.prisma.matricula.count({ where }),
-    this.prisma.matricula.findMany({
-      where,
-      skip,
-      take: limit,
-      include: {
+      // Si es estudiante consultando un aula, solo mostramos alumnos activos (no retirados)
+      ...(consultaAulaComoEstudiante && { estado: { not: 'RETIRADO' } }),
+      ...(!consultaAulaComoEstudiante && params.estado && { estado: params.estado as EstadoMatricula }),
+      ...(params.cursoId && { cursoId: params.cursoId }),
+      ...(params.aulaId && { curso: { aulaId: params.aulaId } }),
+      ...(params.buscar && {
         estudiante: {
-          include: {
-            user: {
-              select: { nombres: true, apellidos: true, ecorreo: true },
+          ...(esEstudiante &&
+            !params.aulaId &&
+            currentUserId && {
+              userId: currentUserId,
+            }),
+          OR: [
+            ...(!esEstudiante
+              ? [{ documentoIdentidad: { contains: params.buscar, mode: 'insensitive' as const } }]
+              : []),
+            { user: { nombres: { contains: params.buscar, mode: 'insensitive' } } },
+            { user: { apellidos: { contains: params.buscar, mode: 'insensitive' } } },
+          ],
+        },
+      }),
+    };
+
+    const [totalRegistros, registros, cursoFiltrado] = await Promise.all([
+      this.prisma.matricula.count({ where }),
+      this.prisma.matricula.findMany({
+        where,
+        skip,
+        take: limit,
+        include: {
+          estudiante: {
+            include: {
+              user: {
+                select: { nombres: true, apellidos: true, ecorreo: true },
+              },
             },
           },
+          ...(!params.cursoId && {
+            curso: { select: { nombreCurso: true, horario: true } },
+          }),
         },
-        // Solo incluimos curso por fila si NO se filtró por cursoId
-        ...(!params.cursoId && {
-          curso: { select: { nombreCurso: true, horario: true } },
-        }),
-      },
-      orderBy: { id: 'asc' },
-    }),
-    // Si se filtró por cursoId, traemos el curso UNA sola vez
-    params.cursoId
-      ? this.prisma.curso.findUnique({
-          where: { id: params.cursoId },
-          select: { id: true, nombreCurso: true, horario: true },
-        })
-      : Promise.resolve(null),
-  ]);
+        orderBy: { id: 'asc' },
+      }),
+      params.cursoId
+        ? this.prisma.curso.findUnique({
+            where: { id: params.cursoId },
+            select: { id: true, nombreCurso: true, horario: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
-  const totalPaginas = Math.ceil(totalRegistros / limit);
+    const totalPaginas = Math.ceil(totalRegistros / limit);
 
-  return {
-    meta: {
-      totalRegistros,
-      paginaActual: page,
-      registrosPorPagina: limit,
-      totalPaginas,
-      tieneSiguiente: page < totalPaginas,
-      tieneAnterior: page > 1,
-      filtrosAplicados: {
-        estado: params.estado ?? null,
-        cursoId: params.cursoId ?? null,
-        buscar: params.buscar ?? null,
+    return {
+      meta: {
+        totalRegistros,
+        paginaActual: page,
+        registrosPorPagina: limit,
+        totalPaginas,
+        tieneSiguiente: page < totalPaginas,
+        tieneAnterior: page > 1,
+        filtrosAplicados: {
+          estado: consultaAulaComoEstudiante ? null : (params.estado ?? null),
+          cursoId: params.cursoId ?? null,
+          aulaId: params.aulaId ?? null,
+          buscar: params.buscar ?? null,
+        },
       },
-    },
-    ...(cursoFiltrado && { curso: cursoFiltrado }), // Aparece una sola vez arriba
-    data: registros.map((item) => ({
-      id: item.id,
-      estudianteId: item.estudianteId,
-      ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }), // Texto plano compacto
-      fechaInscripcion: item.fechaInscripcion,
-      calificacionFinal: item.calificacionFinal,
-      estado: item.estado,
-      estudiante: {
-        dni: item.estudiante.documentoIdentidad,
-        nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
-        ecorreo: item.estudiante.user.ecorreo,
-      },
-    })),
-  };
- }
+      ...(cursoFiltrado && { curso: cursoFiltrado }),
+      data: registros.map((item) => {
+        const nombreCompleto = `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`;
+
+        // Si el estudiante consulta por aulaId, devuelve solo datos básicos sin correo ni notas
+        if (consultaAulaComoEstudiante) {
+          return {
+            id: item.estudianteId,
+            nombreCompleto,
+            ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
+          };
+        }
+
+        // Comportamiento original intacto para DIRECTOR, DOCENTE y consulta propia del ESTUDIANTE
+        return {
+          id: item.id,
+          estudianteId: item.estudianteId,
+          ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
+          fechaInscripcion: item.fechaInscripcion,
+          calificacionFinal: item.calificacionFinal,
+          estado: item.estado,
+          estudiante: {
+            dni: item.estudiante.documentoIdentidad,
+            nombreCompleto,
+            ecorreo: item.estudiante.user.ecorreo,
+          },
+        };
+      }),
+    };
+  }
 
 
 

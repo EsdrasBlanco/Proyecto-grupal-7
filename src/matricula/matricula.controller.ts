@@ -37,6 +37,7 @@ export class MatriculaController {
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'limit', required: false, example: 3 })
   @ApiQuery({ name: 'estado', required: false, enum: EstadoMatricula })
+  @ApiQuery({ name: 'aulaId', required: false, example: 1 })
   @ApiQuery({ name: 'cursoId', required: false, example: 1 })
   @ApiQuery({ name: 'buscar', required: false })
   findAll(
@@ -45,6 +46,7 @@ export class MatriculaController {
     @Query('limit') limit?: string,
     @Query('estado') estado?: string,
     @Query('cursoId') cursoId?: string,
+    @Query('aulaId') aulaId?: string,
     @Query('buscar') buscar?: string,
   ) {
     return this.matriculaService.findAll(
@@ -53,6 +55,7 @@ export class MatriculaController {
         limit: limit ? Number(limit) : 3,
         estado: estado?.toUpperCase(),
         cursoId: cursoId ? Number(cursoId) : undefined,
+        aulaId: aulaId ? Number(aulaId) : undefined,        
         buscar: buscar?.trim(),
       },
       req.user,
@@ -72,7 +75,7 @@ export class MatriculaController {
     return this.matriculaService.findOne(id, req.user);
   }
 
-  
+
   @Post()
   @Roles('ESTUDIANTE', 'DIRECTOR')
   @ApiOperation({ summary: 'Registrar una nueva matrícula' })

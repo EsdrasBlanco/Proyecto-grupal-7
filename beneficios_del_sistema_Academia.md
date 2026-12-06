@@ -21,9 +21,11 @@ Este documento resume cómo el módulo de **Matrículas** y la capa de datos con
 
 ## 2. Seguridad, Privacidad y Valor en Consultas, Notas y Reportes
 
-1. **Privacidad de registros académicos (`GET /matricula` y `GET /matricula/:id`):**
-   - Un `ESTUDIANTE` autenticado únicamente visualiza sus propias matrículas y calificaciones. El filtro se aplica directamente en la consulta SQL de Prisma manteniendo intacta la paginación (`meta`).
-   - Si intenta consultar el detalle de la matrícula de otro estudiante por ID, recibe `403 Forbidden`.
+1. **Privacidad de registros académicos y consulta segura por Aula (`GET /matricula` y `GET /matricula/:id`):**
+   - **Consulta propia (`GET /matricula` sin `aulaId`):** Un `ESTUDIANTE` autenticado únicamente visualiza sus propias matrículas y calificaciones. El filtro se aplica directamente en la consulta SQL de Prisma manteniendo intacta la paginación (`meta`).
+   - **Consulta de compañeros por Aula (`GET /matricula?aulaId=1&limit=30`):** Un `ESTUDIANTE` puede listar a los compañeros inscritos en los cursos de un aula específica recibiendo **únicamente datos básicos** (`id`, `nombreCompleto` y `curso`), protegiendo correos electrónicos (`ecorreo`), DNI y calificaciones.
+   - **Vista completa para Docentes y Dirección (`GET /matricula?cursoId=1&limit=20`):** `DOCENTE` y `DIRECTOR` mantienen acceso íntegro a los datos académicos completos.
+   - **Detalle por ID (`GET /matricula/:id`):** Si un estudiante intenta consultar el detalle de la matrícula de otro compañero, recibe `403 Forbidden`.
 2. **Integridad en la calificación docente (`PUT /matricula/:id` y `PATCH /matricula/:id`):**
    - Solo usuarios con rol `DOCENTE` o `DIRECTOR` pueden modificar calificaciones.
    - Si el usuario es `DOCENTE`, el sistema valida que sea el **docente titular** del curso (`matricula.curso.docente.userId === currentUserId`).
@@ -37,42 +39,58 @@ Este documento resume cómo el módulo de **Matrículas** y la capa de datos con
 
 ## 3. Batería de Pruebas en Swagger (`http://localhost:3000/api/docs`)
 
-### Prueba A: Flujo del Estudiante (Auto-inscripción, Privacidad y Cruce de Horario)
+### Prueba A: Flujo del Estudiante (Auto-inscripción, Cruce de Horario y Privacidad)
 1. **Login Estudiante (`POST /auth/login`):**
-   ```json
-   {
-     "ecorreo": "diego.torres@academia.edu",
-     "password": "pas123"
-   }
-   ```
-   *(Copiar `access_token` y pegarlo en el botón **Authorize**).*
+   Iniciar sesión con un usuario `ESTUDIANTE` del `seed.ts` (contraseña `pas123`), copiar `access_token` y pegarlo en el botón **Authorize**.
 2. **Inscripción exitosa (`POST /matricula`):**
    ```json
    {
-     "cursoId": 1
+     "cursoId": 4
    }
    ```
    - **Resultado esperado:** `201 Created` (vincula automáticamente al estudiante autenticado con estado `INSCRITO`).
-3. **Bloqueo de matrícula duplicada (`POST /matricula` con el mismo `cursoId: 1`):**
-   - **Resultado esperado:** `409 Conflict`.
-4. **Bloqueo de cruce de horario (`POST /matricula` con otro `cursoId` que tenga el mismo horario):**
-   - **Resultado esperado:** `409 Conflict` con el mensaje indicando el curso con el que se cruza.
-5. **Privacidad en listado (`GET /matricula`):**
-   - **Resultado esperado:** `200 OK` mostrando únicamente los cursos de Diego Torres.
-6. **Bloqueo de acceso a matrícula ajena (`GET /matricula/1` si pertenece a otro alumno):**
-   - **Resultado esperado:** `403 Forbidden`.
-
-### Prueba B: Flujo del Docente (Calificación solo de su curso)
-1. **Login Docente (`POST /auth/login`):** Iniciar sesión con un usuario `DOCENTE` del `seed.ts` y actualizar el token en **Authorize**.
-2. **Calificar estudiante de su curso (`PUT /matricula/{id}`):**
+3. **Bloqueo de suplantación (`POST /matricula`):**
    ```json
    {
-     "calificacionFinal": 16.5
+     "estudianteId": 1,
+     "cursoId": 4
+   }
+   ```
+   - **Resultado esperado:** `403 Forbidden` (*"Solo puedes matricularte a ti mismo"*).
+4. **Bloqueo de cruce de horario (`POST /matricula`):**
+   ```json
+   {
+     "cursoId": 8
+   }
+   ```
+   - **Resultado esperado:** `409 Conflict` (tanto el curso 4 como el curso 8 comparten el horario `Vie 18:00 - 22:00`).
+5. **Privacidad en listado propio (`GET /matricula`):**
+   - **Resultado esperado:** `200 OK` mostrando únicamente los cursos y notas del estudiante autenticado.
+6. **Consulta de compañeros por Aula sin exponer datos sensibles (`GET /matricula?aulaId=1&limit=30`):**
+   - **Resultado esperado:** `200 OK` devolviendo únicamente `id`, `nombreCompleto` y `curso` de los alumnos inscritos en el Aula 101 (sin `ecorreo`, `dni` ni `calificacionFinal`).
+7. **Bloqueo de acceso a matrícula ajena (`GET /matricula/1` si pertenece a otro alumno):**
+   - **Resultado esperado:** `403 Forbidden`.
+
+### Prueba B: Flujo del Docente (Calificación solo de su curso y listado completo)
+1. **Login Docente (`POST /auth/login`):**
+   ```json
+   {
+     "ecorreo": "laura@academia.edu",
+     "password": "pas123"
+   }
+   ```
+   *(Actualizar token en **Authorize**)*.
+2. **Listar alumnos completos de su curso (`GET /matricula?cursoId=1&limit=20`):**
+   - **Resultado esperado:** `200 OK` con ficha completa (DNI, correo, nota y estado).
+3. **Calificar estudiante de su curso (`PUT /matricula/2`):**
+   ```json
+   {
+     "calificacionFinal": 18.0
    }
    ```
    - **Resultado esperado:** `200 OK` y cambio automático de `estado` a `"APROBADO"`.
-3. **Intentar calificar un curso de otro docente (`PUT /matricula/{id_otro_curso}`):**
-   - **Resultado esperado:** `403 Forbidden`.
+4. **Intentar calificar un curso de otro docente (`PUT /matricula/20`):**
+   - **Resultado esperado:** `403 Forbidden` (*"No tienes permiso para calificar estudiantes de un curso asignado a otro docente"*).
 
 ### Prueba C: Flujo del Director (Reporte de Aulas y Auditoría)
 1. **Login Director (`POST /auth/login`):**
