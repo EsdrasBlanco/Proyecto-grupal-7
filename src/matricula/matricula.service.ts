@@ -15,7 +15,7 @@ export class MatriculaService {
     private readonly cursoService: CursoService,
   ) {}
 
-  
+
   async findAll(
     params: {
       page?: number;
@@ -36,6 +36,29 @@ export class MatriculaService {
         `Estado inválido. Valores permitidos: ${Object.values(EstadoMatricula).join(', ')}`,
       );
     }
+
+
+    if (params.aulaId) {
+      const aulaExiste = await this.prisma.aula.findUnique({
+        where: { id: params.aulaId },
+        select: { id: true },
+      });
+      if (!aulaExiste) {
+        throw new NotFoundException(`El aula con ID ${params.aulaId} no existe`);
+      }
+    }
+
+    if (params.cursoId) {
+      const cursoExiste = await this.prisma.curso.findUnique({
+        where: { id: params.cursoId },
+        select: { id: true },
+      });
+      if (!cursoExiste) {
+        throw new NotFoundException(`El curso con ID ${params.cursoId} no existe`);
+      }
+    }
+
+
 
     const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
     const esEstudiante = usuarioActual?.rol === 'ESTUDIANTE';
@@ -101,6 +124,62 @@ export class MatriculaService {
 
     const totalPaginas = Math.ceil(totalRegistros / limit);
 
+    // Si es un ESTUDIANTE consultando por aulaId, agrupamos por curso como cabecera
+    if (consultaAulaComoEstudiante) {
+      const cursosMap = new Map<
+        number,
+        {
+          cursoId: number;
+          nombreCurso: string;
+          horario: string;
+          totalAlumnos: number;
+          estudiantes: { id: number; nombreCompleto: string }[];
+        }
+      >();
+
+      for (const item of registros) {
+        const nombreCurso =
+          cursoFiltrado?.nombreCurso ?? (item as any).curso?.nombreCurso ?? 'Sin curso';
+        const horario = cursoFiltrado?.horario ?? (item as any).curso?.horario ?? '';
+
+        if (!cursosMap.has(item.cursoId)) {
+          cursosMap.set(item.cursoId, {
+            cursoId: item.cursoId,
+            nombreCurso,
+            horario,
+            totalAlumnos: 0,
+            estudiantes: [],
+          });
+        }
+
+        const grupo = cursosMap.get(item.cursoId)!;
+        grupo.estudiantes.push({
+          id: item.estudianteId,
+          nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
+        });
+        grupo.totalAlumnos = grupo.estudiantes.length;
+      }
+
+      return {
+        meta: {
+          totalRegistros,
+          paginaActual: page,
+          registrosPorPagina: limit,
+          totalPaginas,
+          tieneSiguiente: page < totalPaginas,
+          tieneAnterior: page > 1,
+          filtrosAplicados: {
+            estado: null,
+            cursoId: params.cursoId ?? null,
+            aulaId: params.aulaId ?? null,
+            buscar: params.buscar ?? null,
+          },
+        },
+        data: Array.from(cursosMap.values()),
+      };
+    }
+
+    // Comportamiento original intacto para DIRECTOR, DOCENTE y consulta propia del ESTUDIANTE
     return {
       meta: {
         totalRegistros,
@@ -110,40 +189,26 @@ export class MatriculaService {
         tieneSiguiente: page < totalPaginas,
         tieneAnterior: page > 1,
         filtrosAplicados: {
-          estado: consultaAulaComoEstudiante ? null : (params.estado ?? null),
+          estado: params.estado ?? null,
           cursoId: params.cursoId ?? null,
           aulaId: params.aulaId ?? null,
           buscar: params.buscar ?? null,
         },
       },
       ...(cursoFiltrado && { curso: cursoFiltrado }),
-      data: registros.map((item) => {
-        const nombreCompleto = `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`;
-
-        // Si el estudiante consulta por aulaId, devuelve solo datos básicos sin correo ni notas
-        if (consultaAulaComoEstudiante) {
-          return {
-            id: item.estudianteId,
-            nombreCompleto,
-            ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
-          };
-        }
-
-        // Comportamiento original intacto para DIRECTOR, DOCENTE y consulta propia del ESTUDIANTE
-        return {
-          id: item.id,
-          estudianteId: item.estudianteId,
-          ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
-          fechaInscripcion: item.fechaInscripcion,
-          calificacionFinal: item.calificacionFinal,
-          estado: item.estado,
-          estudiante: {
-            dni: item.estudiante.documentoIdentidad,
-            nombreCompleto,
-            ecorreo: item.estudiante.user.ecorreo,
-          },
-        };
-      }),
+      data: registros.map((item) => ({
+        id: item.id,
+        estudianteId: item.estudianteId,
+        ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
+        fechaInscripcion: item.fechaInscripcion,
+        calificacionFinal: item.calificacionFinal,
+        estado: item.estado,
+        estudiante: {
+          dni: item.estudiante.documentoIdentidad,
+          nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
+          ecorreo: item.estudiante.user.ecorreo,
+        },
+      })),
     };
   }
 
