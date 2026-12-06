@@ -1,7 +1,7 @@
 // src/matricula/matricula.service.ts
 
 // src/matricula/matricula.service.ts
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException,  ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { EstudianteService } from '../estudiante/estudiante.service.js';
 import { CursoService } from '../curso/curso.service.js';
@@ -122,17 +122,23 @@ async findAll(
 
 
 
-  async findOne(id: number) {
-    const matricula = await this.prisma.matricula.findUnique({
-      where: { id },
-      include: {
-        estudiante: { include: { user: { select: { nombres: true, apellidos: true } } } },
-        curso: { include: { aula: true } },
-      },
-    });
-    if (!matricula) throw new NotFoundException(`Matrícula con ID ${id} no encontrada`);
-    return matricula;
-  }
+ async findOne(id: number, usuarioActual?: { id?: number; userId?: number; rol: string }) {
+   const matricula = await this.prisma.matricula.findUnique({
+     where: { id },
+     include: {
+       estudiante: { include: { user: { select: { nombres: true, apellidos: true } } } },
+       curso: { include: { aula: true } },
+     },
+   });
+   if (!matricula) throw new NotFoundException(`Matrícula con ID ${id} no encontrada`);
+
+   const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+   if (usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && matricula.estudiante.userId !== currentUserId) {
+     throw new ForbiddenException('No tienes permiso para ver la matrícula de otro estudiante');
+   }
+
+  return matricula;
+}
 
   
   async create(
@@ -174,7 +180,32 @@ async findAll(
       throw new NotFoundException(`El curso con ID ${data.cursoId} no existe`);
     }
 
-    // 3. Verificar no se supere la capacidad del aula con alumnos activos
+
+        // 3. Validar que el estudiante no tenga cruce de horario con otro curso activo
+    const cruceHorario = await this.prisma.matricula.findFirst({
+      where: {
+        estudianteId: targetEstudianteId,
+        estado: 'INSCRITO',
+        curso: {
+          horario: {
+            equals: curso.horario.trim(),
+            mode: 'insensitive',
+          },
+        },
+      },
+      include: {
+        curso: { select: { nombreCurso: true, horario: true } },
+      },
+    });
+
+    if (cruceHorario) {
+      throw new ConflictException(
+        `El estudiante ya está inscrito en el curso "${cruceHorario.curso.nombreCurso}" en el mismo horario (${cruceHorario.curso.horario})`,
+      );
+    }
+
+
+    // 4. Verificar que no se supere la capacidad del aula con alumnos activos
     const inscritosActivos = await this.prisma.matricula.count({
       where: {
         cursoId: data.cursoId,
@@ -188,7 +219,7 @@ async findAll(
       );
     }
 
-    // 4. Crear matrícula directamente como INSCRITO sin requerir aprobación
+    // 5. Crear matrícula directamente como INSCRITO
     return this.prisma.matricula.create({
       data: {
         estudianteId: targetEstudianteId,

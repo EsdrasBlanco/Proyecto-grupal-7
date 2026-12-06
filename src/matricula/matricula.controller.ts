@@ -60,7 +60,6 @@ export class MatriculaController {
   }
 
   @Get('reporte-aulas')
-  @Roles('DIRECTOR', 'DOCENTE')
   @ApiOperation({ summary: 'Obtener reporte de ocupación de aulas por curso' })
   getReporteAulas() {
     return this.matriculaService.getReporteAulas();
@@ -69,16 +68,18 @@ export class MatriculaController {
   @Get(':id')
   @ApiOperation({ summary: 'Obtener detalle de una matrícula por ID' })
   @ApiParam({ name: 'id', example: 1 })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.matriculaService.findOne(id);
+  findOne(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
+    return this.matriculaService.findOne(id, req.user);
   }
 
+  
   @Post()
   @Roles('ESTUDIANTE', 'DIRECTOR')
-  @ApiOperation({ summary: 'Registrar una nueva matrícula (sin requerir aprobación del director)' })
+  @ApiOperation({ summary: 'Registrar una nueva matrícula' })
   create(@Body() body: CreateMatriculaDto, @Req() req: any) {
     return this.matriculaService.create(body, req.user);
   }
+
 
   @Patch(':id')
   @Roles('DOCENTE', 'DIRECTOR')
