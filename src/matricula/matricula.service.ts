@@ -15,110 +15,202 @@ export class MatriculaService {
     private readonly cursoService: CursoService,
   ) {}
 
-async findAll(
-  params: {
-    page?: number;
-    limit?: number;
-    estado?: string;
-    cursoId?: number;
-    buscar?: string;
-  },
-  usuarioActual?: { id?: number; userId?: number; rol: string },
-) {
-  const page = params.page && params.page > 0 ? params.page : 1;
-  const limit = params.limit && params.limit > 0 ? params.limit : 3;
-  const skip = (page - 1) * limit;
 
-  if (params.estado && !Object.values(EstadoMatricula).includes(params.estado as EstadoMatricula)) {
-    throw new BadRequestException(
-      `Estado inválido. Valores permitidos: ${Object.values(EstadoMatricula).join(', ')}`,
-    );
-  }
+  async findAll(
+    params: {
+      page?: number;
+      limit?: number;
+      estado?: string;
+      cursoId?: number;
+      aulaId?: number;
+      buscar?: string;
+    },
+    usuarioActual?: { id?: number; userId?: number; rol: string },
+  ) {
+    const page = params.page && params.page > 0 ? params.page : 1;
+    const limit = params.limit && params.limit > 0 ? params.limit : 3;
+    const skip = (page - 1) * limit;
 
-  const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+    if (params.estado && !Object.values(EstadoMatricula).includes(params.estado as EstadoMatricula)) {
+      throw new BadRequestException(
+        `Estado inválido. Valores permitidos: ${Object.values(EstadoMatricula).join(', ')}`,
+      );
+    }
 
-  const where: Prisma.MatriculaWhereInput = {
-    ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
-      estudiante: { userId: currentUserId },
-    }),
-    ...(params.estado && { estado: params.estado as EstadoMatricula }),
-    ...(params.cursoId && { cursoId: params.cursoId }),
-    ...(params.buscar && {
-      estudiante: {
-        ...(usuarioActual?.rol === 'ESTUDIANTE' && currentUserId && {
-          userId: currentUserId,
+
+    if (params.aulaId) {
+      const aulaExiste = await this.prisma.aula.findUnique({
+        where: { id: params.aulaId },
+        select: { id: true },
+      });
+      if (!aulaExiste) {
+        throw new NotFoundException(`El aula con ID ${params.aulaId} no existe`);
+      }
+    }
+
+    if (params.cursoId) {
+      const cursoExiste = await this.prisma.curso.findUnique({
+        where: { id: params.cursoId },
+        select: { id: true },
+      });
+      if (!cursoExiste) {
+        throw new NotFoundException(`El curso con ID ${params.cursoId} no existe`);
+      }
+    }
+
+
+
+    const currentUserId = usuarioActual?.id ?? usuarioActual?.userId;
+    const esEstudiante = usuarioActual?.rol === 'ESTUDIANTE';
+    const consultaAulaComoEstudiante = esEstudiante && Boolean(params.aulaId);
+
+    const where: Prisma.MatriculaWhereInput = {
+      // Si es estudiante y NO consulta por aulaId, solo ve sus propias matrículas
+      ...(esEstudiante &&
+        !params.aulaId &&
+        currentUserId && {
+          estudiante: { userId: currentUserId },
         }),
-        OR: [
-          { documentoIdentidad: { contains: params.buscar, mode: 'insensitive' } },
-          { user: { nombres: { contains: params.buscar, mode: 'insensitive' } } },
-          { user: { apellidos: { contains: params.buscar, mode: 'insensitive' } } },
-        ],
-      },
-    }),
-  };
-
-  const [totalRegistros, registros, cursoFiltrado] = await Promise.all([
-    this.prisma.matricula.count({ where }),
-    this.prisma.matricula.findMany({
-      where,
-      skip,
-      take: limit,
-      include: {
+      // Si es estudiante consultando un aula, solo mostramos alumnos activos (no retirados)
+      ...(consultaAulaComoEstudiante && { estado: { not: 'RETIRADO' } }),
+      ...(!consultaAulaComoEstudiante && params.estado && { estado: params.estado as EstadoMatricula }),
+      ...(params.cursoId && { cursoId: params.cursoId }),
+      ...(params.aulaId && { curso: { aulaId: params.aulaId } }),
+      ...(params.buscar && {
         estudiante: {
-          include: {
-            user: {
-              select: { nombres: true, apellidos: true, ecorreo: true },
+          ...(esEstudiante &&
+            !params.aulaId &&
+            currentUserId && {
+              userId: currentUserId,
+            }),
+          OR: [
+            ...(!esEstudiante
+              ? [{ documentoIdentidad: { contains: params.buscar, mode: 'insensitive' as const } }]
+              : []),
+            { user: { nombres: { contains: params.buscar, mode: 'insensitive' } } },
+            { user: { apellidos: { contains: params.buscar, mode: 'insensitive' } } },
+          ],
+        },
+      }),
+    };
+
+    const [totalRegistros, registros, cursoFiltrado] = await Promise.all([
+      this.prisma.matricula.count({ where }),
+      this.prisma.matricula.findMany({
+        where,
+        skip,
+        take: limit,
+        include: {
+          estudiante: {
+            include: {
+              user: {
+                select: { nombres: true, apellidos: true, ecorreo: true },
+              },
             },
           },
+          ...(!params.cursoId && {
+            curso: { select: { nombreCurso: true, horario: true } },
+          }),
         },
-        // Solo incluimos curso por fila si NO se filtró por cursoId
-        ...(!params.cursoId && {
-          curso: { select: { nombreCurso: true, horario: true } },
-        }),
-      },
-      orderBy: { id: 'asc' },
-    }),
-    // Si se filtró por cursoId, traemos el curso UNA sola vez
-    params.cursoId
-      ? this.prisma.curso.findUnique({
-          where: { id: params.cursoId },
-          select: { id: true, nombreCurso: true, horario: true },
-        })
-      : Promise.resolve(null),
-  ]);
+        orderBy: { id: 'asc' },
+      }),
+      params.cursoId
+        ? this.prisma.curso.findUnique({
+            where: { id: params.cursoId },
+            select: { id: true, nombreCurso: true, horario: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
-  const totalPaginas = Math.ceil(totalRegistros / limit);
+    const totalPaginas = Math.ceil(totalRegistros / limit);
 
-  return {
-    meta: {
-      totalRegistros,
-      paginaActual: page,
-      registrosPorPagina: limit,
-      totalPaginas,
-      tieneSiguiente: page < totalPaginas,
-      tieneAnterior: page > 1,
-      filtrosAplicados: {
-        estado: params.estado ?? null,
-        cursoId: params.cursoId ?? null,
-        buscar: params.buscar ?? null,
+    // Si es un ESTUDIANTE consultando por aulaId, agrupamos por curso como cabecera
+    if (consultaAulaComoEstudiante) {
+      const cursosMap = new Map<
+        number,
+        {
+          cursoId: number;
+          nombreCurso: string;
+          horario: string;
+          totalAlumnos: number;
+          estudiantes: { id: number; nombreCompleto: string }[];
+        }
+      >();
+
+      for (const item of registros) {
+        const nombreCurso =
+          cursoFiltrado?.nombreCurso ?? (item as any).curso?.nombreCurso ?? 'Sin curso';
+        const horario = cursoFiltrado?.horario ?? (item as any).curso?.horario ?? '';
+
+        if (!cursosMap.has(item.cursoId)) {
+          cursosMap.set(item.cursoId, {
+            cursoId: item.cursoId,
+            nombreCurso,
+            horario,
+            totalAlumnos: 0,
+            estudiantes: [],
+          });
+        }
+
+        const grupo = cursosMap.get(item.cursoId)!;
+        grupo.estudiantes.push({
+          id: item.estudianteId,
+          nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
+        });
+        grupo.totalAlumnos = grupo.estudiantes.length;
+      }
+
+      return {
+        meta: {
+          totalRegistros,
+          paginaActual: page,
+          registrosPorPagina: limit,
+          totalPaginas,
+          tieneSiguiente: page < totalPaginas,
+          tieneAnterior: page > 1,
+          filtrosAplicados: {
+            estado: null,
+            cursoId: params.cursoId ?? null,
+            aulaId: params.aulaId ?? null,
+            buscar: params.buscar ?? null,
+          },
+        },
+        data: Array.from(cursosMap.values()),
+      };
+    }
+
+    // Comportamiento original intacto para DIRECTOR, DOCENTE y consulta propia del ESTUDIANTE
+    return {
+      meta: {
+        totalRegistros,
+        paginaActual: page,
+        registrosPorPagina: limit,
+        totalPaginas,
+        tieneSiguiente: page < totalPaginas,
+        tieneAnterior: page > 1,
+        filtrosAplicados: {
+          estado: params.estado ?? null,
+          cursoId: params.cursoId ?? null,
+          aulaId: params.aulaId ?? null,
+          buscar: params.buscar ?? null,
+        },
       },
-    },
-    ...(cursoFiltrado && { curso: cursoFiltrado }), // Aparece una sola vez arriba
-    data: registros.map((item) => ({
-      id: item.id,
-      estudianteId: item.estudianteId,
-      ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }), // Texto plano compacto
-      fechaInscripcion: item.fechaInscripcion,
-      calificacionFinal: item.calificacionFinal,
-      estado: item.estado,
-      estudiante: {
-        dni: item.estudiante.documentoIdentidad,
-        nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
-        ecorreo: item.estudiante.user.ecorreo,
-      },
-    })),
-  };
- }
+      ...(cursoFiltrado && { curso: cursoFiltrado }),
+      data: registros.map((item) => ({
+        id: item.id,
+        estudianteId: item.estudianteId,
+        ...(!params.cursoId && { curso: (item as any).curso?.nombreCurso }),
+        fechaInscripcion: item.fechaInscripcion,
+        calificacionFinal: item.calificacionFinal,
+        estado: item.estado,
+        estudiante: {
+          dni: item.estudiante.documentoIdentidad,
+          nombreCompleto: `${item.estudiante.user.nombres} ${item.estudiante.user.apellidos}`,
+          ecorreo: item.estudiante.user.ecorreo,
+        },
+      })),
+    };
+  }
 
 
 
